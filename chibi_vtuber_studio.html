@@ -6,7 +6,6 @@
   <meta name="theme-color" content="#000000" />
   <title>Chibi VTuber Studio v2 — Expresiones, Partículas y Control Móvil WiFi</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -425,6 +424,22 @@
       <div id="remoteParticleGrid" class="grid grid-cols-4 gap-2"></div>
     </div>
 
+    <!-- Auto-Return to Neutral Timer (AMOLED) -->
+    <div class="remote-card rounded-2xl bg-black border border-purple-500/25 p-3 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-bold uppercase tracking-wider text-purple-200/80">Volver a Neutral tras:</span>
+        <span id="remoteReturnCountdown" class="text-[11px] font-bold text-amber-300">15s por defecto</span>
+      </div>
+      <div id="returnTimerPills" class="grid grid-cols-6 gap-1.5">
+        <button type="button" data-sec="5" class="timer-pill py-1.5 rounded-xl text-xs font-bold border border-purple-500/25 bg-[#050507] text-purple-200">5s</button>
+        <button type="button" data-sec="10" class="timer-pill py-1.5 rounded-xl text-xs font-bold border border-purple-500/25 bg-[#050507] text-purple-200">10s</button>
+        <button type="button" data-sec="15" class="timer-pill py-1.5 rounded-xl text-xs font-bold border border-purple-400 bg-purple-600/30 text-white">15s</button>
+        <button type="button" data-sec="30" class="timer-pill py-1.5 rounded-xl text-xs font-bold border border-purple-500/25 bg-[#050507] text-purple-200">30s</button>
+        <button type="button" data-sec="60" class="timer-pill py-1.5 rounded-xl text-xs font-bold border border-purple-500/25 bg-[#050507] text-purple-200">60s</button>
+        <button type="button" data-sec="0" class="timer-pill py-1.5 rounded-xl text-xs font-bold border border-purple-500/25 bg-[#050507] text-purple-200">Fijo</button>
+      </div>
+    </div>
+
     <!-- Big Thumb Expression Deck -->
     <div class="remote-card rounded-2xl bg-black border border-purple-500/25 p-3.5 space-y-2.5">
       <div class="text-xs font-bold uppercase tracking-wider text-purple-200/80">Cambiar Expresión en Vivo</div>
@@ -586,8 +601,12 @@
       obsLocked: false,
       isRemoteView: false,
       roomId: "",
-      peer: null,
-      peerConns: [],
+      senderId: "dev_" + Math.random().toString(36).slice(2, 10),
+      sseSource: null,
+      sseRetryTimer: null,
+      autoReturnSec: 15,
+      returnNeutralTimer: null,
+      returnNeutralDeadline: 0,
       micActive: false,
       volume: 0,
       audioCtx: null,
@@ -650,6 +669,7 @@
       remotePreviewImg: document.getElementById("remotePreviewImg"),
       remoteCurrentLabel: document.getElementById("remoteCurrentLabel"),
       remoteSyncStatus: document.getElementById("remoteSyncStatus"),
+      remoteReturnCountdown: document.getElementById("remoteReturnCountdown"),
       remoteExpressionGrid: document.getElementById("remoteExpressionGrid"),
       remoteParticleGrid: document.getElementById("remoteParticleGrid"),
       btnRemoteBackPc: document.getElementById("btnRemoteBackPc"),
@@ -677,28 +697,41 @@
     // Detect if running from our local WiFi server (only when served over http on port 8765)
     const isLocalWifiServer = (window.location.protocol === "http:" && window.location.port === "8765");
 
+    function getCloudTopic(roomCode) {
+      const safe = (roomCode || "daniwo99").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || "daniwo99";
+      return "chibivtuber_sync_v2_" + safe;
+    }
+
     function sendRemoteCommand(cmd) {
+      const payload = Object.assign({}, cmd, { senderId: state.senderId, ts: Date.now() });
       if (bc) {
-        try { bc.postMessage(cmd); } catch (e) {}
-      }
-      if (state.peerConns && state.peerConns.length > 0) {
-        state.peerConns.forEach((conn) => {
-          try { if (conn && conn.open) conn.send(cmd); } catch (e) {}
-        });
+        try { bc.postMessage(payload); } catch (e) {}
       }
       if (isLocalWifiServer) {
         fetch("/api/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(cmd)
+          body: JSON.stringify(payload)
+        }).catch(() => {});
+      } else if (state.roomId && (window.location.protocol === "https:" || window.location.protocol === "http:")) {
+        const topic = getCloudTopic(state.roomId);
+        fetch("https://ntfy.sh/" + topic, {
+          method: "POST",
+          body: JSON.stringify(payload)
         }).catch(() => {});
       }
     }
 
     function applyIncomingCommand(cmd, broadcast) {
       if (!cmd || !cmd.type) return;
+      if (cmd.senderId && cmd.senderId === state.senderId) return;
       if (cmd.type === "expression" && cmd.value) {
+        if (typeof cmd.returnSec === "number") {
+          setAutoReturnSec(cmd.returnSec, false);
+        }
         setExpression(cmd.value, broadcast);
+      } else if (cmd.type === "returnSec" && typeof cmd.value === "number") {
+        setAutoReturnSec(cmd.value, false);
       } else if (cmd.type === "particle" && cmd.value) {
         spawnParticleEffect(cmd.value, broadcast, true);
       } else if (cmd.type === "bg" && cmd.value) {
@@ -857,6 +890,57 @@
       });
     }
 
+    function setAutoReturnSec(sec, broadcast = true) {
+      state.autoReturnSec = Math.max(0, Number(sec) || 0);
+      try { localStorage.setItem("chibi_vtuber_return_sec", String(state.autoReturnSec)); } catch (e) {}
+      document.querySelectorAll(".timer-pill").forEach((btn) => {
+        const active = Number(btn.dataset.sec) === state.autoReturnSec;
+        btn.classList.toggle("border-purple-400", active);
+        btn.classList.toggle("bg-purple-600/30", active);
+        btn.classList.toggle("text-white", active);
+        btn.classList.toggle("border-purple-500/25", !active);
+        btn.classList.toggle("bg-[#050507]", !active);
+        btn.classList.toggle("text-purple-200", !active);
+      });
+      if (state.expression !== "neutral") {
+        scheduleReturnToNeutral();
+      } else {
+        updateReturnCountdownLabel();
+      }
+      if (broadcast) sendRemoteCommand({ type: "returnSec", value: state.autoReturnSec });
+    }
+
+    function scheduleReturnToNeutral() {
+      clearTimeout(state.returnNeutralTimer);
+      state.returnNeutralDeadline = 0;
+      if (state.expression === "neutral" || state.autoReturnSec <= 0) {
+        updateReturnCountdownLabel();
+        return;
+      }
+      state.returnNeutralDeadline = Date.now() + state.autoReturnSec * 1000;
+      updateReturnCountdownLabel();
+      state.returnNeutralTimer = setTimeout(() => {
+        state.returnNeutralDeadline = 0;
+        if (state.expression !== "neutral") {
+          setExpression("neutral", false);
+        }
+      }, state.autoReturnSec * 1000);
+    }
+
+    function updateReturnCountdownLabel() {
+      if (!els.remoteReturnCountdown) return;
+      if (state.autoReturnSec <= 0) {
+        els.remoteReturnCountdown.textContent = "Fijo (no vuelve)";
+        return;
+      }
+      if (state.expression !== "neutral" && state.returnNeutralDeadline > Date.now()) {
+        const left = Math.ceil((state.returnNeutralDeadline - Date.now()) / 1000);
+        els.remoteReturnCountdown.textContent = `Vuelve a Neutral en ${left}s`;
+      } else {
+        els.remoteReturnCountdown.textContent = `Auto: ${state.autoReturnSec}s`;
+      }
+    }
+
     function setExpression(id, broadcast = true) {
       clearTimeout(state.tempExprTimer);
       state.tempExpression = null;
@@ -872,7 +956,8 @@
           spawnParticleEffect(meta.autoParticle, false, false);
         }
       }
-      if (broadcast) sendRemoteCommand({ type: "expression", value: id });
+      scheduleReturnToNeutral();
+      if (broadcast) sendRemoteCommand({ type: "expression", value: id, returnSec: state.autoReturnSec });
       renderAvatar();
     }
 
@@ -1118,55 +1203,48 @@
     }
 
     function initPeerSync(roomCode) {
-      if (typeof Peer === "undefined" || !roomCode) return;
+      if (!roomCode) return;
       if (window.location.protocol !== "https:" && window.location.protocol !== "http:") return;
+      if (typeof EventSource === "undefined") return;
       try {
-        if (state.peer) {
-          try { state.peer.destroy(); } catch (e) {}
-          state.peerConns = [];
+        clearTimeout(state.sseRetryTimer);
+        if (state.sseSource) {
+          try { state.sseSource.close(); } catch (e) {}
+          state.sseSource = null;
         }
-        const safeRoom = roomCode.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || "chibi1";
-        const hostId = "chibi-vtuber-obs-" + safeRoom;
+        const safeRoom = roomCode.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24) || "daniwo99";
+        const topic = getCloudTopic(safeRoom);
+        const es = new EventSource("https://ntfy.sh/" + topic + "/sse");
+        state.sseSource = es;
 
-        if (state.isRemoteView) {
-          // Mobile Remote connects as client to the OBS/PC host
-          els.remoteSyncStatus.textContent = "Conectando a sala " + safeRoom + "...";
-          const peer = new Peer();
-          state.peer = peer;
-          peer.on("open", () => {
-            const conn = peer.connect(hostId, { reliable: true });
-            conn.on("open", () => {
-              state.peerConns = [conn];
-              els.remoteSyncStatus.textContent = "✓ Conectado a OBS (sala " + safeRoom + ")";
-              els.peerStatusPill.textContent = "Conectado";
-            });
-            conn.on("data", (d) => applyIncomingCommand(d, false));
-            conn.on("close", () => { els.remoteSyncStatus.textContent = "Reconectando..."; });
-          });
-          peer.on("error", () => {
-            els.remoteSyncStatus.textContent = "Abre primero el enlace OBS o PC en sala " + safeRoom;
-          });
-        } else {
-          // PC / OBS acts as Host listening for mobile remote connections
-          const peer = new Peer(hostId);
-          state.peer = peer;
-          peer.on("open", () => {
-            els.peerStatusPill.textContent = "En línea";
-            els.wifiBadge.classList.remove("hidden");
-            els.wifiBadge.classList.add("flex");
-            els.wifiBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Sala: ' + safeRoom;
-          });
-          peer.on("connection", (conn) => {
-            state.peerConns.push(conn);
-            conn.on("data", (d) => applyIncomingCommand(d, false));
-            conn.on("close", () => {
-              state.peerConns = state.peerConns.filter((c) => c !== conn);
-            });
-          });
-          peer.on("error", () => {
-            els.peerStatusPill.textContent = "Sala lista";
-          });
-        }
+        es.onopen = () => {
+          els.peerStatusPill.textContent = "Conectado";
+          els.wifiBadge.classList.remove("hidden");
+          els.wifiBadge.classList.add("flex");
+          els.wifiBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Sala: ' + safeRoom;
+          if (state.isRemoteView) {
+            els.remoteSyncStatus.textContent = "✓ Sincronizado con OBS (sala " + safeRoom + ")";
+          }
+        };
+
+        es.onmessage = (ev) => {
+          try {
+            const envelope = JSON.parse(ev.data);
+            if (envelope && envelope.event === "message" && envelope.message) {
+              const cmd = JSON.parse(envelope.message);
+              applyIncomingCommand(cmd, false);
+            }
+          } catch (e) {}
+        };
+
+        es.onerror = () => {
+          els.peerStatusPill.textContent = "Reconectando...";
+          if (state.isRemoteView) {
+            els.remoteSyncStatus.textContent = "Reconectando a sala " + safeRoom + "...";
+          }
+          try { es.close(); } catch (e) {}
+          state.sseRetryTimer = setTimeout(() => initPeerSync(safeRoom), 2500);
+        };
       } catch (e) {}
     }
 
@@ -1289,6 +1367,12 @@
       btn.addEventListener("click", () => setBackground(btn.dataset.bg, true));
     });
 
+    document.querySelectorAll(".timer-pill").forEach((btn) => {
+      btn.addEventListener("click", () => setAutoReturnSec(Number(btn.dataset.sec), true));
+    });
+
+    setInterval(updateReturnCountdownLabel, 500);
+
     window.addEventListener("keydown", (e) => {
       if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
       if (e.code === "Space") {
@@ -1311,6 +1395,9 @@
       const params = new URLSearchParams(window.location.search);
       const savedRoom = (() => { try { return localStorage.getItem("chibi_vtuber_room"); } catch (e) { return null; } })();
       state.roomId = params.get("room") || savedRoom || "daniwo99";
+      const savedSec = (() => { try { return localStorage.getItem("chibi_vtuber_return_sec"); } catch (e) { return null; } })();
+      const initSec = params.has("return") ? Number(params.get("return")) : (savedSec !== null ? Number(savedSec) : 15);
+      setAutoReturnSec(Number.isFinite(initSec) ? initSec : 15, false);
       try { localStorage.setItem("chibi_vtuber_room", state.roomId); } catch (e) {}
 
       const modeParam = params.get("mode");
