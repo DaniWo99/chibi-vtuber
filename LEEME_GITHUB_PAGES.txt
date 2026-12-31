@@ -1,0 +1,19 @@
+CHIBI VTUBER STUDIO — LISTO PARA GITHUB PAGES (SIN .BAT)
+========================================================
+
+Sube el archivo "index.html" a tu repositorio de GitHub Pages:
+  Repo sugerido: https://github.com/daniwo99/chibi-vtuber
+
+1. Crea (o abre) el repositorio "chibi-vtuber" en tu cuenta daniwo99.
+2. Sube el archivo "index.html" (ya trae los 22 sprites adentro, no necesitas subir nada mas).
+3. En Settings -> Pages -> Branch: main -> Save.
+
+ENLACES DIRECTOS (sin codigos de sala ni palabras clave):
+- En tu PC (para capturar la pestaña en OBS con Chroma o tecla H):
+  https://daniwo99.github.io/chibi-vtuber/
+
+- En tu Celular (Panel AMOLED negro puro, se conecta solo por MQTT):
+  https://daniwo99.github.io/chibi-vtuber/?mode=remote
+
+CARPETA EXTRA:
+- sprites_pngtuber/: los 22 sprites originales en 1024x1024 con fondo transparente.
