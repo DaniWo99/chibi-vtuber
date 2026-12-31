@@ -1,0 +1,18 @@
+CHIBI VTUBER STUDIO - KIT LISTO PARA GITHUB PAGES (daniwo99)
+
+1. Crea un repositorio publico en GitHub llamado exactamente:
+   chibi-vtuber
+2. Sube el archivo "index.html" a ese repositorio y activa GitHub Pages (Settings -> Pages -> Branch: main).
+3. Tus enlaces ya quedaran listos asi:
+
+   - Estudio completo (PC):
+     https://daniwo99.github.io/chibi-vtuber/
+
+   - Enlace directo para OBS (Fuente de Navegador 800x800, transparente con sombrita y sin Chroma Key):
+     https://daniwo99.github.io/chibi-vtuber/?obs=1&bg=transparent&mic=1&room=daniwo99
+
+   - Enlace para tu Celular (Panel Movil negro puro AMOLED):
+     https://daniwo99.github.io/chibi-vtuber/?mode=remote&room=daniwo99
+
+(Si usas otro nombre de repositorio, la propia web detecta tu URL automaticamente al tocar "OBS / Movil").
+Nota OBS microfono: agrega --enable-media-stream al final del Destino en el acceso directo de OBS para que la Fuente de Navegador detecte tu voz automaticamente.
