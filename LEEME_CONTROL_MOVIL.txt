@@ -1,18 +1,13 @@
-CHIBI VTUBER STUDIO - KIT LISTO PARA GITHUB PAGES (daniwo99)
+CHIBI VTUBER STUDIO - CONTROL DIRECTO POR WIFI (SIN CLAVES NI COMPLICACIONES)
 
-1. Crea un repositorio publico en GitHub llamado exactamente:
-   chibi-vtuber
-2. Sube el archivo "index.html" a ese repositorio y activa GitHub Pages (Settings -> Pages -> Branch: main).
-3. Tus enlaces ya quedaran listos asi:
+COMO USARLO EN 3 PASOS:
+1. Descomprime este ZIP en una carpeta de tu PC.
+2. Haz doble clic en "INICIAR_WIFI_WINDOWS.bat".
+   (Si Windows te muestra una alerta de Firewall, marca Red Privada y dale "Permitir acceso").
+3. Se abrira el Chibi VTuber en tu PC y en la ventana negra veras un enlace corto como:
+      http://192.168.1.15:8765/m
+   Abre ese enlace en tu celular (conectado al mismo WiFi) y tendras tu panel negro AMOLED controlando tu PC al instante.
 
-   - Estudio completo (PC):
-     https://daniwo99.github.io/chibi-vtuber/
-
-   - Enlace directo para OBS (Fuente de Navegador 800x800, transparente con sombrita y sin Chroma Key):
-     https://daniwo99.github.io/chibi-vtuber/?obs=1&bg=transparent&mic=1&room=daniwo99
-
-   - Enlace para tu Celular (Panel Movil negro puro AMOLED):
-     https://daniwo99.github.io/chibi-vtuber/?mode=remote&room=daniwo99
-
-(Si usas otro nombre de repositorio, la propia web detecta tu URL automaticamente al tocar "OBS / Movil").
-Nota OBS microfono: agrega --enable-media-stream al final del Destino en el acceso directo de OBS para que la Fuente de Navegador detecte tu voz automaticamente.
+CONSEJO PARA OBS:
+- Captura la pestana del navegador en OBS (puedes usar fondo Chroma verde o Estudio y pulsar H para ocultar los controles).
+- Todas las expresiones vuelven solas a Neutral tras 15s (puedes cambiarlo en tu celular a 5s, 10s, 15s, 30s, 60s o Fijo).

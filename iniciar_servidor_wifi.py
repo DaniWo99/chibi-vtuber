@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """
-Servidor WiFi local para Chibi VTuber Studio (cero dependencias externas).
-Permite controlar las expresiones y particulas desde tu celular en el mismo WiFi.
+Servidor WiFi Local Multi-Hilo para Chibi VTuber Studio (cero librerias externas).
+Solo haz doble clic en INICIAR_WIFI_WINDOWS.bat y abre el enlace corto en tu celular.
 """
 import http.server
 import json
 import os
 import socket
-import socketserver
+import threading
+import urllib.parse
 import webbrowser
 
 PORT = 8765
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = {"version": 0, "last_command": None}
+LOCK = threading.Lock()
+SEQ = 0
+EVENTS = []  # ring buffer of {"seq": int, "cmd": dict}
 
 
 def get_local_ip():
@@ -25,6 +28,9 @@ def get_local_ip():
     finally:
         s.close()
     return ip
+
+
+LOCAL_IP = get_local_ip()
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -52,42 +58,72 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path == "/" or self.path.startswith("/?"):
+        parsed = urllib.parse.urlparse(self.path)
+        p = parsed.path
+
+        if p in ("/", "/m", "/remote"):
             self.path = "/chibi_vtuber_studio.html"
             return super().do_GET()
-        if self.path.startswith("/api/state"):
-            return self._send_json(STATE)
+
+        if p == "/api/info":
+            with LOCK:
+                cur_seq = SEQ
+            return self._send_json({
+                "ip": LOCAL_IP,
+                "port": PORT,
+                "mobile_url": f"http://{LOCAL_IP}:{PORT}/m",
+                "seq": cur_seq
+            })
+
+        if p == "/api/poll":
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                since = int(qs.get("since", ["0"])[0])
+            except Exception:
+                since = 0
+            with LOCK:
+                new_events = [e for e in EVENTS if e["seq"] > since]
+                cur_seq = SEQ
+            return self._send_json({"seq": cur_seq, "events": new_events})
+
         return super().do_GET()
 
     def do_POST(self):
-        if self.path.startswith("/api/command"):
+        global SEQ
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/cmd":
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 cmd = json.loads(body.decode("utf-8"))
             except Exception:
                 cmd = {}
-            STATE["version"] += 1
-            STATE["last_command"] = cmd
-            return self._send_json({"ok": True, "version": STATE["version"]})
+            with LOCK:
+                SEQ += 1
+                EVENTS.append({"seq": SEQ, "cmd": cmd})
+                if len(EVENTS) > 100:
+                    del EVENTS[:-100]
+                cur_seq = SEQ
+            return self._send_json({"ok": True, "seq": cur_seq})
         self.send_error(404)
 
 
 if __name__ == "__main__":
-    ip = get_local_ip()
     pc_url = f"http://localhost:{PORT}/"
-    phone_url = f"http://{ip}:{PORT}/#remote"
-    print("=" * 60)
-    print("  CHIBI VTUBER STUDIO - SERVIDOR WIFI ACTIVO")
-    print("=" * 60)
-    print(f"  En tu PC (para OBS):       {pc_url}")
-    print(f"  En tu CELULAR (mismo WiFi): {phone_url}")
-    print("=" * 60)
-    print("  Deja esta ventana abierta mientras juegas o haces stream.")
-    print("  Presiona Ctrl+C para cerrar.")
-    webbrowser.open(pc_url)
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("0.0.0.0", PORT), Handler) as httpd:
+    phone_url = f"http://{LOCAL_IP}:{PORT}/m"
+    print("=" * 62)
+    print("  CHIBI VTUBER STUDIO - CONTROL WIFI LISTO")
+    print("=" * 62)
+    print(f"  1. Tu PC (captura esta pestana en OBS):  {pc_url}")
+    print(f"  2. Abre este link en tu CELULAR (WiFi):  {phone_url}")
+    print("=" * 62)
+    print("  * Si Windows muestra alerta de Firewall, dale PERMITIR ACCESO.")
+    print("  * Deja esta ventana abierta mientras haces stream.")
+    print("  * Presiona Ctrl+C para cerrar.")
+    if os.environ.get("NO_BROWSER") != "1":
+        webbrowser.open(pc_url)
+    http.server.ThreadingHTTPServer.allow_reuse_address = True
+    with http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler) as httpd:
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
